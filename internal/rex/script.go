@@ -140,3 +140,38 @@ func (c *Client) Interrupt(ctx context.Context, host, block, agentSession string
 	}, &r, false)
 	return &r, err
 }
+
+// SessionPane describes a terminal pane in the agents' session for cleanup.
+type SessionPane struct {
+	BlockID     string `json:"block_id"`
+	WindowLabel string `json:"window_label,omitempty"`
+	Exited      bool   `json:"exited"`
+	IdleShell   bool   `json:"idle_shell"`
+	Foreground  string `json:"foreground,omitempty"`
+	ScreenHash  string `json:"screen_hash"`
+}
+
+// InspectSession returns the terminal panes currently in session on host
+// without creating the session if it does not exist.
+func (c *Client) InspectSession(ctx context.Context, host, session string) ([]SessionPane, error) {
+	var out struct {
+		Panes list[SessionPane] `json:"panes"`
+	}
+	if err := c.Script(ctx, host, "inspect_session", map[string]any{"session": session}, &out, true); err != nil {
+		return nil, err
+	}
+	return out.Panes, nil
+}
+
+// ReapPane closes block in agentSession only if its state (expect: "exited"
+// or "idle_shell") and screenHash still match. It reports whether the pane
+// was closed.
+func (c *Client) ReapPane(ctx context.Context, host, block, agentSession, expect, screenHash string) (bool, error) {
+	var out struct {
+		Closed bool `json:"closed"`
+	}
+	err := c.Script(ctx, host, "reap_pane", map[string]any{
+		"block": block, "agent_session": agentSession, "expect": expect, "screen_hash": screenHash,
+	}, &out, false)
+	return out.Closed, err
+}

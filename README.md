@@ -151,6 +151,11 @@ Windows close the way Rex's own do, so agents' work does not pile up:
 - A window whose command is still running stays open, also after the
   command finishes later, until the agent closes it.
 - A shell from `open_shell` stays open until it exits or the agent closes it.
+- To prevent forgotten tabs from piling up in the `mcp` session, the bridge
+  automatically closes panes in that session after they sit unused: exited
+  panes after 10 minutes (`exited_timeout`), and idle shells at their prompt
+  after 30 minutes (`idle_timeout`). Panes still running a foreground command,
+  or whose screen changed (such as one you took over), are left alone.
 
 `interrupt` stops a command the agent left running, such as a server, and
 leaves a shell ready for the next command. `close_pane` ends the program in
@@ -201,7 +206,9 @@ The file is `~/.config/rex-mcp-bridge/config.json`:
     "studio": { "mode": "read" }
   },
   "local_name": "laptop",
-  "session": "mcp"
+  "session": "mcp",
+  "idle_timeout": "30m",
+  "exited_timeout": "10m"
 }
 ```
 
@@ -209,6 +216,10 @@ The file is `~/.config/rex-mcp-bridge/config.json`:
   machines. Agents and the sign-in page see it by its real name: its host
   name, or `local_name`.
 - `session` names the Rex session agents work in. Default `mcp`.
+- `idle_timeout` is how long an idle shell in the agents' session may sit
+  unused before the bridge closes it. Default `30m`; set `"0s"` to disable.
+- `exited_timeout` is how long an exited pane in the agents' session may stay
+  open before the bridge closes it. Default `10m`; set `"0s"` to disable.
 
 ## How it works
 

@@ -95,3 +95,37 @@ func TestNamed(t *testing.T) {
 		t.Errorf("collision: %v", n.Hosts)
 	}
 }
+
+func TestPaneTimeouts(t *testing.T) {
+	c := &Config{}
+	if c.IdlePaneTimeout() != DefaultIdleTimeout || c.ExitedPaneTimeout() != DefaultExitedTimeout {
+		t.Fatalf("defaults = (%v, %v), want (%v, %v)", c.IdlePaneTimeout(), c.ExitedPaneTimeout(), DefaultIdleTimeout, DefaultExitedTimeout)
+	}
+
+	c = &Config{IdleTimeout: "45m", ExitedTimeout: "0s"}
+	if err := c.Validate(); err != nil {
+		t.Fatalf("Validate: %v", err)
+	}
+	if c.IdlePaneTimeout() != 45*time.Minute || c.ExitedPaneTimeout() != 0 {
+		t.Errorf("parsed = (%v, %v), want (45m, 0)", c.IdlePaneTimeout(), c.ExitedPaneTimeout())
+	}
+
+	c = &Config{IdleTimeout: "0"}
+	if err := c.Validate(); err != nil {
+		t.Fatalf("Validate 0: %v", err)
+	}
+	if c.IdlePaneTimeout() != 0 {
+		t.Errorf("IdleTimeout 0 = %v, want 0", c.IdlePaneTimeout())
+	}
+
+	for _, bad := range []Config{
+		{IdleTimeout: "not-a-duration"},
+		{IdleTimeout: "-5m"},
+		{ExitedTimeout: "-1s"},
+		{ExitedTimeout: "10minutes"},
+	} {
+		if err := bad.Validate(); err == nil {
+			t.Errorf("Validate accepted %+v", bad)
+		}
+	}
+}

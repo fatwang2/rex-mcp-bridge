@@ -95,7 +95,7 @@ local function find_pane(block, agent_session, allow_any, refused)
   if not allow_any and label ~= agent_session then
     error("pane " .. block .. " is not in the \"" .. agent_session .. "\" session; " .. refused, 0)
   end
-  return sid
+  return sid, label
 end
 
 -- Commands the bridge types into a shell print a start and an end marker;
@@ -105,4 +105,16 @@ local function unfinished(text)
   local last
   for id in text:gmatch("__rmb_s(%x+)") do last = id end
   if last and not text:find("__rmb_e" .. last .. ":", 1, true) then return last end
+end
+
+-- screen_hash returns a compact fingerprint of a pane's text so the bridge
+-- can tell whether anything changed on screen between sweeps.
+local function screen_hash(text)
+  local h1, h2 = 0, 0
+  for i = 1, #text do
+    local b = string.byte(text, i)
+    h1 = (h1 * 131 + b) % 2147483647
+    h2 = (h2 * 257 + b) % 2147483629
+  end
+  return string.format("%d:%d:%d", #text, h1, h2)
 end

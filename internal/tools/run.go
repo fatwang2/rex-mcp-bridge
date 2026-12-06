@@ -31,12 +31,13 @@ func (b *Bridge) registerRun(server *mcp.Server) {
 		Description: "Run a shell command on a host, where the user can watch it in Rex and take over.\n\n" +
 			"Without pane, the command runs with /bin/sh -c in a new window of the \"" + session + "\" session. " +
 			"If it finishes before run returns, its window closes once the output is read, unless keep_open is true. " +
-			"If it is still running, as at the timeout or with wait false, the window stays open, also after the command " +
+			"Prefer omitting pane for one-off or stateless commands so no window is left behind. " +
+			"If a command is still running, as at the timeout or with wait false, the window stays open, also after the command " +
 			"finishes later: read it with capture, stop it with interrupt, and close it with close_pane when you are done. " +
 			"This suits one-off commands and long-running servers (with wait false).\n\n" +
 			"With pane, the command is typed into that shell, which must be at its prompt. The shell keeps its state " +
 			"between commands, so cd, exported variables, and activated environments carry over. " +
-			"To run several commands, open one shell with open_shell and pass it as pane, rather than opening a window for each. " +
+			"Use open_shell and pass its pane only when you need that shared shell state across commands, and close it with close_pane when finished. " +
 			"Shells outside the \"" + session + "\" session need interactive access.\n\n" +
 			"By default run waits for the command to finish and returns its exit code and output. " +
 			"Avoid commands that wait for input, such as password prompts.",
@@ -45,9 +46,10 @@ func (b *Bridge) registerRun(server *mcp.Server) {
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name: "open_shell",
-		Description: "Open an interactive shell in a new window of the \"" + session + "\" session on a host and return its pane, " +
-			"for running several commands in one place with run. The window stays open until the shell exits or you " +
-			"close it: call close_pane when you have finished with it.",
+		Description: "Open an interactive shell in a new window of the \"" + session + "\" session on a host and return its pane. " +
+			"Use this only when commands need shared shell state (cd, exported variables, activated environments); " +
+			"for stateless commands, call run without pane so its window closes automatically. " +
+			"Call close_pane when you have finished with the shell.",
 		Annotations: &mcp.ToolAnnotations{Title: "Open shell", DestructiveHint: ptr(false), OpenWorldHint: ptr(false)},
 	}, b.openShell)
 
@@ -131,8 +133,22 @@ func (b *Bridge) run(ctx context.Context, req *mcp.CallToolRequest, in runIn) (*
 		r, err = b.Rex.RunInWindow(ctx, cfg.RexHost(host), session, windowLabel(command), in.Cwd, []string{"/bin/sh", "-c", command}, timeout, in.KeepOpen)
 	}
 	if err != nil {
+		if in.Pane == "" {
+			// A cancelled or failed RunInWindow may have left its window open.
+			b.markHostDirty(host)
+		} else {
+			b.refreshPane(host, in.Pane)
+		}
 		b.audit(req, "run-failed host=%s pane=%q cmd=%q err=%q", host, in.Pane, command, err)
 		return nil, runOut{}, err
+	}
+	if r.Closed {
+		b.forgetPane(host, r.Block)
+	} else if in.Pane == "" {
+		b.touchPane(host, r.Block)
+	} else {
+		b.refreshPane(host, r.Block)
+		b.markHostDirty(host)
 	}
 	b.audit(req, "run host=%s pane=%s cmd=%q exit=%s", host, r.Block, command, exitText(r))
 
@@ -160,8 +176,10 @@ func (b *Bridge) openShell(ctx context.Context, req *mcp.CallToolRequest, in ope
 	}
 	s, err := b.Rex.OpenShell(ctx, cfg.RexHost(host), cfg.AgentSession(), "shell", in.Cwd)
 	if err != nil {
+		b.markHostDirty(host)
 		return nil, openShellOut{}, err
 	}
+	b.touchPane(host, s.Block)
 	b.audit(req, "open-shell host=%s pane=%s cwd=%q", host, s.Block, in.Cwd)
 	return nil, openShellOut{Pane: s.Block, Shell: s.Shell, Ready: s.Ready}, nil
 }
@@ -195,6 +213,8 @@ func (b *Bridge) interrupt(ctx context.Context, req *mcp.CallToolRequest, in pan
 		b.audit(req, "interrupt-failed host=%s pane=%q err=%q", host, in.Pane, err)
 		return nil, interruptOut{}, err
 	}
+	b.refreshPane(host, in.Pane)
+	b.markHostDirty(host)
 	b.audit(req, "interrupt host=%s pane=%s", host, in.Pane)
 	out := interruptOut{Pane: in.Pane, Exited: r.Exited, ExitCode: r.ExitCode, Foreground: r.Foreground}
 	out.Output, out.Truncated = Tail(r.Output, interruptLines, maxOutputBytes)
@@ -218,6 +238,7 @@ func (b *Bridge) closePane(ctx context.Context, req *mcp.CallToolRequest, in pan
 		b.audit(req, "close-failed host=%s pane=%q err=%q", host, in.Pane, err)
 		return nil, closePaneOut{}, err
 	}
+	b.forgetPane(host, in.Pane)
 	b.audit(req, "close host=%s pane=%s", host, in.Pane)
 	return nil, closePaneOut{Closed: in.Pane}, nil
 }

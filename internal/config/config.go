@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"time"
 
 	"github.com/fatwang2/rex-mcp-bridge/internal/rex"
 )
@@ -43,11 +44,28 @@ type Host struct {
 // when the configuration names none.
 const DefaultSession = "mcp"
 
+const (
+	// DefaultIdleTimeout is how long an idle interactive shell in the
+	// agents' session may sit unused before the bridge closes it.
+	DefaultIdleTimeout = 30 * time.Minute
+	// DefaultExitedTimeout is how long a pane in the agents' session whose
+	// program has exited may stay open before the bridge closes it.
+	DefaultExitedTimeout = 10 * time.Minute
+)
+
 // Config is the bridge configuration.
 type Config struct {
 	// Session is the label of the Rex session, on every host, where agents
 	// open windows and shells. Default "mcp".
 	Session string `json:"session,omitempty"`
+	// IdleTimeout is how long an idle shell in the agents' session may sit
+	// unused before the bridge closes it (Go duration string, e.g. "30m").
+	// Empty uses DefaultIdleTimeout; "0" or "0s" disables closing idle shells.
+	IdleTimeout string `json:"idle_timeout,omitempty"`
+	// ExitedTimeout is how long an exited pane in the agents' session may
+	// stay open before the bridge closes it (Go duration string, e.g. "10m").
+	// Empty uses DefaultExitedTimeout; "0" or "0s" disables closing exited panes.
+	ExitedTimeout string `json:"exited_timeout,omitempty"`
 	// Hosts maps a host label from "rex hosts", or "local" for this
 	// machine's server, to its policy. Hosts that are not listed are not
 	// exposed.
@@ -105,8 +123,49 @@ func (c *Config) AgentSession() string {
 	return c.Session
 }
 
-// Validate checks that every host has a known mode.
+// IdlePaneTimeout returns how long an idle shell in the agents' session may
+// sit unused before the bridge closes it. Zero disables it.
+func (c *Config) IdlePaneTimeout() time.Duration {
+	return parseTimeout(c.IdleTimeout, DefaultIdleTimeout)
+}
+
+// ExitedPaneTimeout returns how long an exited pane in the agents' session may
+// stay open before the bridge closes it. Zero disables it.
+func (c *Config) ExitedPaneTimeout() time.Duration {
+	return parseTimeout(c.ExitedTimeout, DefaultExitedTimeout)
+}
+
+func parseTimeout(raw string, fallback time.Duration) time.Duration {
+	if raw == "" {
+		return fallback
+	}
+	d, err := time.ParseDuration(raw)
+	if err != nil || d < 0 {
+		return fallback
+	}
+	return d
+}
+
+// Validate checks that every host has a known mode and timeouts are valid.
 func (c *Config) Validate() error {
+	for _, tc := range []struct {
+		name string
+		raw  string
+	}{
+		{"idle_timeout", c.IdleTimeout},
+		{"exited_timeout", c.ExitedTimeout},
+	} {
+		if tc.raw == "" {
+			continue
+		}
+		d, err := time.ParseDuration(tc.raw)
+		if err != nil {
+			return fmt.Errorf("%s: %w", tc.name, err)
+		}
+		if d < 0 {
+			return fmt.Errorf("%s: must not be negative", tc.name)
+		}
+	}
 	for name, h := range c.Hosts {
 		if name == "" {
 			return errors.New("hosts: empty host name")

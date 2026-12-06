@@ -113,9 +113,12 @@ func serveCmd(args []string) error {
 		return err
 	}
 	as := &oauth.Server{Issuer: issuer, MCPPath: mcpPath, Store: store, Candidates: candidates(src.Get), Audit: audit, Identify: identify}
+	server, bridge := newMCPServer(src.Get, audit)
+	defer bridge.Rex.Close()
+	go bridge.RunReaper(ctx)
 
 	srv := &http.Server{
-		Handler:           accessLog(newHandler(src.Get, as, audit)),
+		Handler:           accessLog(newHandlerWithServer(server, as)),
 		ReadHeaderTimeout: 10 * time.Second,
 		ConnContext: func(ctx context.Context, c net.Conn) context.Context {
 			return context.WithValue(ctx, connKey{}, c)
@@ -189,7 +192,11 @@ func candidates(cfg func() *config.Config) func(context.Context) []oauth.Candida
 }
 
 func newHandler(cfg func() *config.Config, as *oauth.Server, audit *log.Logger) http.Handler {
-	server := newMCPServer(cfg, audit)
+	server, _ := newMCPServer(cfg, audit)
+	return newHandlerWithServer(server, as)
+}
+
+func newHandlerWithServer(server *mcp.Server, as *oauth.Server) http.Handler {
 	mcpHandler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, nil)
 	mux := http.NewServeMux()
 	as.Routes(mux)

@@ -14,7 +14,7 @@
 --   allow_any      true to allow shells outside the agents' session
 local a = rex.args
 
-local sid = find_pane(a.block, a.agent_session, a.allow_any,
+local sid, session_label = find_pane(a.block, a.agent_session, a.allow_any,
   "typing into other panes needs interactive access")
 
 local p = process(sid, a.block)
@@ -60,8 +60,16 @@ while true do
     break
   end
   -- Rex leaves the pane open when the shell exits soon after it started.
+  -- Close it when it belongs to the agents' session, once its screen is read.
   if q.last_exit then
-    return { block = a.block, exited = true, exit_code = q.last_exit.exit_code, output = screen(sid, a.block) }
+    local out = screen(sid, a.block)
+    local was_closed = false
+    if session_label == a.agent_session then
+      if rex.call("block.close", { session_id = sid, block_id = a.block }) then
+        was_closed = true
+      end
+    end
+    return { block = a.block, exited = true, exit_code = q.last_exit.exit_code, output = out, closed = was_closed }
   end
   if q.foreground and q.foreground.pid == shell_pid then
     text = screen(sid, a.block)

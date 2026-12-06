@@ -163,7 +163,7 @@ func oauthStore() (*oauth.Store, error) {
 	return &oauth.Store{Dir: filepath.Join(dir, "oauth")}, nil
 }
 
-func newMCPServer(cfg func() *config.Config, audit *log.Logger) *mcp.Server {
+func newMCPServer(cfg func() *config.Config, audit *log.Logger) (*mcp.Server, *tools.Bridge) {
 	server := mcp.NewServer(&mcp.Implementation{
 		Name:       "rex-mcp-bridge",
 		Title:      "Rex",
@@ -176,7 +176,7 @@ func newMCPServer(cfg func() *config.Config, audit *log.Logger) *mcp.Server {
 		Audit:  audit,
 	}
 	bridge.Register(server)
-	return server
+	return server, bridge
 }
 
 func stdioCmd(args []string) error {
@@ -202,7 +202,10 @@ func stdioCmd(args []string) error {
 	defer closeAudit()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	return newMCPServer(src.Get, audit).Run(ctx, &mcp.StdioTransport{})
+	server, bridge := newMCPServer(src.Get, audit)
+	defer bridge.Rex.Close()
+	go bridge.RunReaper(ctx)
+	return server.Run(ctx, &mcp.StdioTransport{})
 }
 
 func pairCmd(args []string) error {

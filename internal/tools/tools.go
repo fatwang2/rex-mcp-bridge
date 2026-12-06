@@ -30,6 +30,8 @@ type Bridge struct {
 	Rex    *rex.Client
 	// Audit, if set, records every command run for an agent.
 	Audit *log.Logger
+
+	reaper reaperState
 }
 
 // check returns an error unless the caller may use host with mode want.
@@ -188,6 +190,7 @@ func (b *Bridge) capture(ctx context.Context, req *mcp.CallToolRequest, in captu
 	if err != nil {
 		return nil, captureOut{}, err
 	}
+	b.refreshPane(host, in.Block)
 	text, truncated := Tail(text, lines, maxOutputBytes)
 	return nil, captureOut{Text: text, Truncated: truncated}, nil
 }
